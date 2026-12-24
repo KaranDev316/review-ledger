@@ -291,7 +291,45 @@ class TriageLogicTests(unittest.TestCase):
     def test_unknown_check_ids_are_listed(self) -> None:
         c = copy.deepcopy(CHECKS)
         c["checks"].append({"finding_id": "REV-9-F9", "verdict": "agree", "reason": "?"})
-        self.assertEqual(triage.triage(FINDINGS, "0" * 64, c, legacy=True)["unknown_check_ids"], ["REV-9-F9"])
+        c["checks"].append({"finding_id": "REV-9-F8", "verdict": "agree", "reason": "?"})
+        report = triage.triage(FINDINGS, "0" * 64, c, legacy=True)
+        self.assertEqual(report["unknown_check_ids"], ["REV-9-F8", "REV-9-F9"])
+        self.assertIn(
+            "- Checks of ids the review does not have: REV-9-F8, REV-9-F9", triage.render_md(report)
+        )
+
+    def test_markdown_names_every_random_pick(self) -> None:
+        report = triage.triage(FINDINGS, "a" * 64, CHECKS, legacy=True)
+        report["random_pick"] = 1
+        report["random_picks"] = [1, 3]
+        self.assertIn("- Random spot-check: finding 1, 3 of 4", triage.render_md(report))
+
+    def test_markdown_labels_legacy_record_without_digest(self) -> None:
+        self.assertIn("(legacy record without a findings digest)", triage.render_md(self.t))
+        checks = copy.deepcopy(CHECKS)
+        checks["findings_sha256"] = "a" * 64
+        checks["subject_commit"] = FINDINGS["subject"]["commit"]
+        bound = triage.triage(FINDINGS, "a" * 64, checks, checks_sha="b" * 64)
+        self.assertNotIn("legacy record without a findings digest", triage.render_md(bound))
+
+    def test_checker_file_line_is_preserved(self) -> None:
+        lines = {row["finding_id"]: row["check_file_line"] for row in self.t["rows"]}
+        self.assertEqual(
+            lines,
+            {
+                "REV-9-F1": "docs/design-draft.md:120",
+                "REV-9-F2": "",
+                "REV-9-F3": "",
+                "REV-9-F4": "",
+            },
+        )
+
+    def test_escalation_severities_follow_severity_order(self) -> None:
+        report = triage.triage(
+            FINDINGS, "a" * 64, CHECKS, legacy=True,
+            escalation_severities={"low", "critical", "medium", "info", "high"},
+        )
+        self.assertEqual(report["escalation_severities"], ["critical", "high", "medium", "low", "info"])
 
     def test_markdown_escapes_pipes_and_lists_sections(self) -> None:
         md = triage.render_md(triage.triage(FINDINGS, "0" * 64, CHECKS, legacy=True, sample_size=0))
