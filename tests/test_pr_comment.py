@@ -168,7 +168,7 @@ def test_another_key_gets_its_own_comment(tmp_path, github, env):
     assert run(report, "--pr", "7", "--key", "bad key") == 1
 
 
-@pytest.mark.parametrize("status", [403, 404])
+@pytest.mark.parametrize("status", [401, 403, 404])
 def test_no_permission_posts_nothing_and_exits_3(tmp_path, env, status, capsys):
     fake = FakeGitHub(refuse=status)
     try:
@@ -326,3 +326,61 @@ def test_example_workflow_is_pinned_least_privilege_and_skips_forks():
             assert len(revision) == 40 and int(revision, 16)
             if step["uses"].startswith("actions/checkout@"):
                 assert step["with"]["persist-credentials"] == "false"
+
+
+def test_earlier_comment_on_first_page_survives_later_pages(tmp_path, github, env):
+    marker = pr_comment.marker("default")
+    github.comments = [{"id": 501, "user": {"login": BOT}, "body": marker + "\nold"}]
+    github.comments += [{"id": n, "user": {"login": "someone"}, "body": "chat"} for n in range(1, 151)]
+    assert run(str(example_report(tmp_path)), "--pr", "7") == 0
+    assert github.writes() == ["PATCH"]
+    assert github.requests[-1][1] == "/repos/o/r/issues/comments/501"
+
+
+def test_github_api_url_must_use_https_except_loopback():
+    def transport(method: str, url: str, headers: dict, data: bytes | None) -> tuple[int, bytes]:
+        return 200, b"[]"
+
+    with pytest.raises(pr_comment.CommentError, match="must use https"):
+        pr_comment.GitHub("http://api.example.org", "o/r", "test-token", transport)
+    client = pr_comment.GitHub("https://api.github.com", "o/r", "test-token", transport)
+    assert client.base == "https://api.github.com"
+    loopback = pr_comment.GitHub("http://127.0.0.1:8080", "o/r", "test-token", transport)
+    assert loopback.base == "http://127.0.0.1:8080"
+
+
+def test_github_api_url_strips_trailing_slashes():
+    seen: list[str] = []
+
+    def transport(method: str, url: str, headers: dict, data: bytes | None) -> tuple[int, bytes]:
+        seen.append(url)
+        return 200, b"[]"
+
+    client = pr_comment.GitHub("https://api.github.com///", "o/r", "test-token", transport)
+    assert client.base == "https://api.github.com"
+    assert client.comments(7) == []
+    assert seen == ["https://api.github.com/repos/o/r/issues/7/comments?per_page=100&page=1"]
+
+
+def test_urllib_transport_sets_a_bounded_timeout(monkeypatch):
+    seen: dict[str, object] = {}
+
+    class Response:
+        status = 200
+
+        def __enter__(self) -> Response:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            pass
+
+        def read(self) -> bytes:
+            return b"{}"
+
+    def fake_urlopen(request: object, timeout: object = None) -> Response:
+        seen["timeout"] = timeout
+        return Response()
+
+    monkeypatch.setattr(pr_comment.urllib.request, "urlopen", fake_urlopen)
+    assert pr_comment._urllib_transport("GET", "https://api.github.com", {}, None) == (200, b"{}")
+    assert seen["timeout"] == 30
