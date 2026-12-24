@@ -304,6 +304,46 @@ def test_several_reports_are_added_up(tmp_path):
     assert "| 0 | 2 | 2 | 4 | 2 |" in body
 
 
+def test_escalation_reasons_are_joined_in_why_column(tmp_path):
+    report = json.loads(hostile_report(tmp_path, "review claim").read_text())
+    report["rows"][0]["escalated"] = ["disagreement", "decision relevant"]
+    path = tmp_path / "reasons.json"
+    path.write_text(json.dumps(report))
+    body = pr_comment.render_summary(pr_comment.load_reports([path]))
+    row = next(line for line in body.splitlines() if line.startswith("| `REV-001` | `F0` "))
+    assert row.endswith("| `disagreement; decision relevant` |")
+
+
+def test_nonzero_accepted_counts_are_added_across_reports(tmp_path):
+    report = json.loads(example_report(tmp_path).read_text())
+    paths = []
+    for n in (2, 3):
+        report["counts"]["accepted"] = n
+        path = tmp_path / f"accepted-{n}.json"
+        path.write_text(json.dumps(report))
+        paths.append(path)
+    body = pr_comment.render_summary(pr_comment.load_reports(paths))
+    assert "5 accepted (both readers agree; not verified)." in body
+
+
+def test_truncation_keeps_listed_rows(tmp_path, monkeypatch):
+    report = hostile_report(tmp_path, "example claim", n=3)
+    monkeypatch.setattr(pr_comment, "MAX_LISTED", 2)
+    body = pr_comment.render_summary(pr_comment.load_reports([report]))
+    assert "| Review | Id | Severity | Where | Claim | Why |" in body
+    assert "| `REV-001` | `F0` |" in body
+    assert "| `REV-001` | `F1` |" in body
+    assert "| `REV-001` | `F2` |" not in body
+    assert "1 more escalated findings are not shown here." in body
+
+
+def test_control_character_in_claim_is_replaced(tmp_path):
+    report = hostile_report(tmp_path, "left\x01right")
+    body = pr_comment.render_summary(pr_comment.load_reports([report]))
+    assert "`left\ufffdright`" in body
+    assert "\x01" not in body
+
+
 def test_command_is_listed_under_triage(capsys):
     with pytest.raises(SystemExit):
         cli.main(["triage", "--help"])
