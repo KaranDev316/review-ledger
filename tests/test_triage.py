@@ -136,6 +136,40 @@ class ValidateTests(unittest.TestCase):
             with self.assertRaises(triage.FormatError):
                 triage.validate(bad)
 
+    def test_broken_record_errors_name_location(self) -> None:
+        def missing_subject(doc: dict) -> None:
+            del doc["subject"]
+
+        def missing_second_finding_id(doc: dict) -> None:
+            del doc["findings"][1]["finding_id"]
+
+        def duplicate_finding_id(doc: dict) -> None:
+            doc["findings"][1]["finding_id"] = "REV-9-F1"
+
+        def missing_second_check_id(doc: dict) -> None:
+            del doc["checks"][1]["finding_id"]
+
+        def missing_new_finding_id(doc: dict) -> None:
+            del doc["new_findings"][0]["finding_id"]
+
+        def typo_key(doc: dict) -> None:
+            doc["findings"][0]["sevrity"] = doc["findings"][0].pop("severity")
+
+        cases = [
+            ("missing subject", FINDINGS, False, missing_subject, r"^top:"),
+            ("missing findings[1] id", FINDINGS, False, missing_second_finding_id, r"^findings\[1\]:"),
+            ("duplicate finding_id", FINDINGS, False, duplicate_finding_id, r"^findings:"),
+            ("missing checks[1] id", CHECKS, True, missing_second_check_id, r"^checks\[1\]:"),
+            ("missing new_findings[0] id", CHECKS, True, missing_new_finding_id, r"^new_findings\[0\]:"),
+            ("unknown key typo", FINDINGS, False, typo_key, r"'sevrity'"),
+        ]
+        for label, base, legacy, mutate, pattern in cases:
+            with self.subTest(label=label):
+                doc = copy.deepcopy(base)
+                mutate(doc)
+                with self.assertRaisesRegex(triage.FormatError, pattern):
+                    triage.validate(doc, legacy=legacy)
+
 
 class LoadAndFenceTests(unittest.TestCase):
     """Loading Markdown and JSON records and robust fenced-block parsing."""
