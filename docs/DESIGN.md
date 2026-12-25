@@ -1,6 +1,6 @@
 # Design and architecture
 
-AI review records are **append-only by convention**. Keep raw answers unchanged in Git and record follow-up work separately. The runner checks saved answers against hashes in the run manifest to detect accidental changes. Because the manifest lives alongside the answers, evidence of changes to both depends on preserving Git history and protecting the branch.
+AI review records are **append-only by convention**. Keep raw answers unchanged in Git and record follow-up work separately. If a saved answer differs from its manifest hash, the runner restores the Markdown and raw response from the saved attempt. Because the manifest lives alongside the answers, evidence of changes to both depends on preserving Git history and protecting the branch.
 
 ## Components
 
